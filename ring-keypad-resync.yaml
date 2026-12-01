@@ -1,0 +1,69 @@
+blueprint:
+  name: Ring Keypad Resync for Alarmo
+  description: >-
+    Synchronize a Ring Alarm Keypad v2 indicator with Alarmo after Home
+    Assistant starts or the Z-Wave keypad reconnects.
+  domain: automation
+  homeassistant:
+    min_version: 2024.10.0
+  input:
+    alarm_panel:
+      name: Alarmo control panel
+      description: Select the live Alarmo entity used by your keypad automation.
+      selector:
+        entity:
+          filter:
+            - domain: alarm_control_panel
+              integration: alarmo
+    keypad_node_status:
+      name: Keypad node status
+      description: Select the Z-Wave Node status sensor belonging to your Ring Alarm Keypad v2.
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+              integration: zwave_js
+
+trigger_variables:
+  keypad_status_entity: !input keypad_node_status
+
+triggers:
+  - trigger: homeassistant
+    event: start
+  - trigger: template
+    value_template: "{{ states(keypad_status_entity) in ['alive', 'awake', 'asleep'] }}"
+
+variables:
+  alarm_entity: !input alarm_panel
+  keypad_status_entity: !input keypad_node_status
+  indicator_by_mode:
+    disarmed: 2
+    armed_home: 10
+    armed_away: 11
+
+actions:
+  - delay: '00:00:03'
+  - wait_template: >-
+      {{ states(keypad_status_entity) in ['alive', 'awake']
+         and states(alarm_entity) in indicator_by_mode }}
+    timeout: '00:05:00'
+    continue_on_timeout: false
+  - variables:
+      alarm_mode: "{{ states(alarm_entity) }}"
+  - condition: template
+    value_template: >-
+      {{ alarm_mode in indicator_by_mode
+         and is_state(alarm_entity, alarm_mode)
+         and states(keypad_status_entity) in ['alive', 'awake'] }}
+  - action: zwave_js.set_value
+    target:
+      entity_id: !input keypad_node_status
+    data:
+      command_class: 135
+      endpoint: 0
+      property: "{{ indicator_by_mode[alarm_mode] }}"
+      property_key: 1
+      value: 99
+      wait_for_result: true
+
+mode: restart
